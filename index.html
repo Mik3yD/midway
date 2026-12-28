@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midway: find a restaurant halfway between everyone</title>
+<meta name="description" content="Midway finds restaurants at a fair halfway point for your group, matched to its size, kids and dietary needs.">
+<meta name="theme-color" content="#f8f5ec">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link href="https://api.fontshare.com/v2/css?f[]=chillax@500,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link rel="stylesheet" href="styles.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <a class="wordmark" href="./" aria-label="Midway home">Midway</a>
+  <div class="bar-actions" id="host-actions">
+    <label class="visually-hidden" for="plan-switch">Your plans</label>
+    <select id="plan-switch" name="plan" hidden></select>
+    <button class="btn" type="button" id="new-plan">New plan</button>
+  </div>
+</header>
+
+<noscript><p class="notice">Midway needs JavaScript turned on to find places.</p></noscript>
+
+<main id="host" class="layout">
+  <div class="panel">
+    <section aria-labelledby="title">
+      <h1 id="title">Meet in the middle</h1>
+      <p class="lead">Add everyone, and Midway finds restaurants that are fair to reach and fit the group.</p>
+      <div class="fields">
+        <div class="field wide"><label for="plan-name">What’s the occasion?</label><input id="plan-name" name="occasion" maxlength="60" autocomplete="off" placeholder="Sunday lunch"></div>
+        <div class="field"><label for="plan-date">Date</label><input id="plan-date" name="date" type="date"></div>
+        <div class="field"><label for="plan-time">Time</label><input id="plan-time" name="time" type="time"></div>
+      </div>
+    </section>
+
+    <section aria-labelledby="people-title">
+      <h2 id="people-title">Who’s coming</h2>
+      <ul class="people" id="people"></ul>
+      <div id="person-slot"></div>
+      <div class="row" id="people-actions">
+        <button class="btn" type="button" id="add-person">Add someone</button>
+        <button class="btn" type="button" id="invite">Copy invite link</button>
+      </div>
+      <p class="hint" id="invite-hint">Friends open the invite link, fill in their own details and send you a reply link. Open it in this browser to add them.</p>
+      <details class="reply"><summary>Paste a reply link</summary>
+        <form class="inline-form" id="paste-form"><label class="visually-hidden" for="paste">Reply link</label><input id="paste" name="reply" autocomplete="off" placeholder="Paste the link they sent"><button class="btn" type="submit">Add</button></form>
+      </details>
+    </section>
+
+    <section aria-labelledby="middle-title">
+      <h2 id="middle-title">What counts as the middle</h2>
+      <div class="choices" role="radiogroup" aria-labelledby="middle-title">
+        <label class="choice"><input type="radio" name="mode" value="fair"><span><b>Fairest</b> Keeps the longest trip as short as possible</span></label>
+        <label class="choice"><input type="radio" name="mode" value="total"><span><b>Least travel</b> Leans toward where most people are</span></label>
+      </div>
+      <button class="btn btn-primary" type="button" id="find">Find places</button>
+      <p class="hint" id="find-hint" role="status"></p>
+    </section>
+  </div>
+
+  <div class="stage">
+    <div id="map" role="region" aria-label="Map of the group and restaurants"></div>
+    <section id="results" aria-live="polite" aria-labelledby="results-title"></section>
+  </div>
+</main>
+
+<main id="join" class="join" hidden></main>
+
+<footer>
+  <p>Map and restaurant data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, place search by <a href="https://photon.komoot.io">Photon</a>. Details can be missing or out of date, so confirm with the restaurant.</p>
+  <p>Plans are saved in this browser. Typed locations go to Photon to be found, and the search area goes to OpenStreetMap’s Overpass service.</p>
+</footer>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<template id="person-form">
+  <form class="person-form" novalidate>
+    <div class="field"><label>Name</label><input name="name" maxlength="40" autocomplete="off"><p class="error" hidden></p></div>
+    <div class="field place">
+      <label>Coming from</label>
+      <input name="place" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" placeholder="Address, neighbourhood or city">
+      <ul class="options" role="listbox" hidden></ul>
+      <p class="error" hidden></p>
+      <button class="link" type="button" data-locate>Use my current location</button>
+    </div>
+    <div class="fields">
+      <div class="field"><label>Adults</label><input name="adults" type="number" inputmode="numeric" min="1" max="50" value="1"></div>
+      <div class="field"><label>Kids</label><input name="kids" type="number" inputmode="numeric" min="0" max="50" value="0"></div>
+    </div>
+    <fieldset><legend>Dietary needs</legend><div class="pills" data-diets></div></fieldset>
+    <fieldset><legend>Also needs</legend><div class="pills">
+      <label class="pill"><input type="checkbox" name="highchair"><span>High chair</span></label>
+      <label class="pill"><input type="checkbox" name="stepFree"><span>Step-free access</span></label>
+    </div></fieldset>
+    <div class="row"><button class="btn btn-ink" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div>
+  </form>
+</template>
+</body>
+</html>

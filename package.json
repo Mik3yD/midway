@@ -1,0 +1,8 @@
+{
+  "name": "midway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Find a fair halfway restaurant for a group.",
+  "scripts": { "test": "node --test" }
+}
