@@ -1,6 +1,7 @@
-import { DIETS, distanceKm, findMidpoint, groupNeeds, rankPlaces, cleanPerson, cleanPlan, cleanInvite, encode, decode, upsertPerson, formatDistance, cleanUrl, mergeGuests, votersFor } from './core.js';
+import { DIETS, distanceKm, findMidpoint, groupNeeds, rankPlaces, cleanPerson, cleanPlan, cleanInvite, encode, decode, upsertPerson, formatDistance, cleanUrl, mergeGuests, votersFor, driveUrls } from './core.js';
 import { searchPlaces, findRestaurants } from './services.js';
 import * as live from './live.js';
+import * as google from './google.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const PAGE = 8;
@@ -297,6 +298,8 @@ const kindOf = (t) => {
 const addressOf = (t) => [[t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '), t['addr:city']].filter(Boolean).join(', ');
 const phoneOf = (t) => (t.phone || t['contact:phone'] || '').split(';')[0].replace(/[^\d+]/g, '');
 const mapsUrl = (v) => `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query: `${v.name} ${v.address || `${v.lat},${v.lon}`}` })}`;
+const driveLinks = (v, cls) => Object.entries({ google: 'Google Maps', waze: 'Waze' }).map(([app, label]) =>
+  el('a', { class: cls, href: driveUrls(v)[app], target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Driving directions to ${v.name} in ${label}` }, label));
 // The facts about a place, with nothing about who is travelling. This is also what gets shared online.
 const viewOf = (r) => ({
   id: r.id, name: r.name.slice(0, 120), lat: r.lat, lon: r.lon, kind: kindOf(r.tags).slice(0, 120), address: addressOf(r.tags).slice(0, 160),
@@ -327,8 +330,10 @@ function placeRow(v, i, { trip, picked, votes, pick, shareIt }) {
       picked && shareIt && el('button', { type: 'button', class: 'btn btn-ink', id: `pick-${i}`, onclick: shareIt }, 'Share with the group'),
       !picked && pick && el('button', { type: 'button', class: 'btn', id: `pick-${i}`, 'aria-label': `Pick ${v.name}`, onclick: pick }, 'Pick this one'),
       el('a', { class: 'btn', href: mapsUrl(v), target: '_blank', rel: 'noopener', 'aria-label': `Open ${v.name} in Google Maps` }, 'Open in Maps'),
+      google.available && el('button', { type: 'button', class: 'btn', id: `google-${i}`, 'aria-label': `See Google details for ${v.name}`, 'aria-haspopup': 'dialog', onclick: () => google.open(v, `google-${i}`) }, 'See Google details'),
       v.web && el('a', { class: 'btn', href: v.web, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${v.name} website` }, 'Website'),
-      v.phone && el('a', { class: 'btn', href: `tel:${v.phone}`, 'aria-label': `Call ${v.name}` }, 'Call')));
+      v.phone && el('a', { class: 'btn', href: `tel:${v.phone}`, 'aria-label': `Call ${v.name}` }, 'Call')),
+    el('p', { class: 'drive' }, 'Driving directions:', ...driveLinks(v)));
 }
 
 function hostRow(v, i, trip) {
@@ -524,7 +529,7 @@ function showLive(id) {
     const names = members.map((m) => m.name);
     box.classList.add('wide-join');
     box.replaceChildren(...head(p),
-      pick && el('div', { class: 'picked-note' }, el('h2', {}, `You’re meeting at ${pick.name}`), pick.address && el('p', {}, pick.address), el('a', { class: 'btn btn-ink', href: mapsUrl(pick), target: '_blank', rel: 'noopener' }, 'Open in Maps')) || '',
+      pick && el('div', { class: 'picked-note' }, el('h2', {}, `You’re meeting at ${pick.name}`), pick.address && el('p', {}, pick.address), el('a', { class: 'btn btn-ink', href: mapsUrl(pick), target: '_blank', rel: 'noopener' }, 'Open in Maps'), el('p', { class: 'drive' }, 'Driving directions:', ...driveLinks(pick))) || '',
       el('p', {}, `Joined so far: ${names.join(', ')}`),
       el('div', { class: 'row' },
         el('button', { type: 'button', class: 'btn', id: 'change-mine', onclick: () => showForm(me) }, 'Change my details'),

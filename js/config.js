@@ -9,3 +9,7 @@ export const firebaseConfig = {
   messagingSenderId: '29696570604',
   appId: '1:29696570604:web:0dd87b907b912b25eb61c9',
 };
+
+// Google Maps Platform key for the "See Google details" cards. Empty means no cards.
+// Browsers can read it, so restrict it to your site and cap its daily use before adding it. See README.
+export const googleKey = '';

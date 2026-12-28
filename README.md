@@ -45,6 +45,25 @@ With Java and `npm install --no-save firebase-tools@14 firebase@13 @firebase/rul
 
 While the emulators run, `http://localhost:8000/?emulator` uses them instead of the real project.
 
+## Turn on Google details
+
+Each place can have a **See Google details** button, which opens Google's own card with its hours, rating and reviews. It stays hidden until there is a key.
+
+To try it on your computer, get a free [Maps Demo Key](https://developers.google.com/maps/documentation/javascript/demo-key) and put it in `js/google-key.local.js`, which Git ignores and only `localhost` reads:
+
+    export const googleKey = 'your demo key';
+
+Demo keys allow 100 requests a day, leave out reviews and photos from users, and aren't for a public site. For that:
+
+1. In a Google Cloud project with billing, enable **Maps JavaScript API** and **Places UI Kit**, then create a key.
+2. Restrict the key to your website's address and to those two APIs.
+3. Lower the Places UI Kit quota to 300 requests a day. Budget alerts don't stop charges, but quotas do.
+4. Put the key in `js/config.js`.
+
+Opening a place's card uses two requests, one to find it and one to show it. Reopening it before the page reloads uses none.
+
+Only use Google's ready-made Places UI Kit elements here. Google doesn't allow its other Places data next to a non-Google map, or in the shared plan.
+
 ## Where things are
 
 | File | What it does |
@@ -52,7 +71,8 @@ While the emulators run, `http://localhost:8000/?emulator` uses them instead of 
 | `js/core.js` | Midpoint, matching, ranking and link encoding |
 | `js/services.js` | Calls to the outside services |
 | `js/live.js` | Live plans and votes, on Firebase |
-| `js/config.js` | Your Firebase project's settings |
+| `js/google.js` | Google details cards |
+| `js/config.js` | Your Firebase settings and Google key |
 | `firestore.rules` | Who can read and change shared plans |
 | `js/app.js` | The screens |
 | `styles.css` | Page styles; `tokens.css` holds colours, type and spacing |

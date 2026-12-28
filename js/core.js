@@ -301,3 +301,19 @@ export function formatDistance(km, unit) {
   const v = unit === 'mi' ? km * 0.621371 : km;
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${unit}`;
 }
+
+// Plain links that open driving directions from wherever the person is. No key needed.
+export function driveUrls({ lat, lon }) {
+  const spot = `${lat},${lon}`;
+  return {
+    google: `https://www.google.com/maps/dir/?${new URLSearchParams({ api: '1', destination: spot, travelmode: 'driving' })}`,
+    waze: `https://waze.com/ul?${new URLSearchParams({ ll: spot, navigate: 'yes' })}`,
+  };
+}
+
+// A square reaching km in each direction, in the shape Google expects.
+export function boxAround({ lat, lon }, km) {
+  const up = km / 111.32;
+  const across = up / Math.max(Math.cos(lat * Math.PI / 180), 0.01);
+  return { south: lat - up, north: lat + up, west: lon - across, east: lon + across };
+}

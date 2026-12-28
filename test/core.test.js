@@ -79,3 +79,19 @@ test('online guests replace their old entry and leave typed-in people alone', ()
   const saved = c.cleanPlan({ id: 'abc-12345', live: true, people: once });
   assert.equal(saved.live, true); assert.equal(saved.people[1].remote, true);
 });
+
+test('the box around a place reaches the asked distance each way', () => {
+  for (const spot of [at(43.65, -79.38), at(-33.87, 151.21), at(0, 0)]) {
+    const b = c.boxAround(spot, 0.2);
+    for (const edge of [at(b.north, spot.lon), at(b.south, spot.lon), at(spot.lat, b.east), at(spot.lat, b.west)]) assert.ok(Math.abs(c.distanceKm(spot, edge) - 0.2) < 0.002);
+  }
+});
+
+test('driving links carry the exact spot to both apps', () => {
+  const links = c.driveUrls(at(43.65, -79.38));
+  const [g, w] = [new URL(links.google), new URL(links.waze)];
+  assert.equal(g.searchParams.get('destination'), '43.65,-79.38');
+  assert.equal(g.searchParams.get('travelmode'), 'driving');
+  assert.equal(w.searchParams.get('ll'), '43.65,-79.38');
+  assert.equal(w.searchParams.get('navigate'), 'yes');
+});
