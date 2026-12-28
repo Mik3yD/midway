@@ -46,7 +46,8 @@
         <button class="btn" type="button" id="add-person">Add someone</button>
         <button class="btn" type="button" id="invite">Copy invite link</button>
       </div>
-      <p class="hint" id="invite-hint">Friends open the invite link, fill in their own details and send you a reply link. Open it in this browser to add them.</p>
+      <p class="hint" id="invite-hint"></p>
+      <button class="link" type="button" id="stop-sharing" hidden>Stop sharing</button>
       <details class="reply"><summary>Paste a reply link</summary>
         <form class="inline-form" id="paste-form"><label class="visually-hidden" for="paste">Reply link</label><input id="paste" name="reply" autocomplete="off" placeholder="Paste the link they sent"><button class="btn" type="submit">Add</button></form>
       </details>
@@ -65,7 +66,7 @@
 
   <div class="stage">
     <div id="map" role="region" aria-label="Map of the group and restaurants"></div>
-    <section id="results" aria-live="polite" aria-labelledby="results-title"></section>
+    <section id="results" aria-labelledby="results-title"></section>
   </div>
 </main>
 
@@ -73,7 +74,7 @@
 
 <footer>
   <p>Map and restaurant data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, place search by <a href="https://photon.komoot.io">Photon</a>. Details can be missing or out of date, so confirm with the restaurant.</p>
-  <p>Plans are saved in this browser. Typed locations go to Photon to be found, and the search area goes to OpenStreetMap’s Overpass service.</p>
+  <p>Plans are saved in this browser, and shared plans are also stored online until the host stops sharing. Typed locations go to Photon to be found, and the search area goes to OpenStreetMap’s Overpass service.</p>
 </footer>
 
 <div id="toast" class="toast" role="status" hidden></div>

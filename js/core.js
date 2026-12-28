@@ -218,6 +218,9 @@ export function cleanPerson(v) {
   };
 }
 
+// A saved plan also remembers which people joined online themselves.
+const cleanSaved = (v) => { const p = cleanPerson(v); return p && v.remote === true ? { ...p, remote: true } : p; };
+
 export function cleanInvite(v) {
   const id = idOf(v?.id);
   if (!id) return null;
@@ -232,9 +235,49 @@ export function cleanPlan(v) {
   const base = cleanInvite(v);
   if (!base) return null;
   return {
-    ...base, mode: v.mode === 'total' ? 'total' : 'fair',
-    people: (Array.isArray(v.people) ? v.people : []).map(cleanPerson).filter(Boolean).slice(0, 30),
+    ...base, mode: v.mode === 'total' ? 'total' : 'fair', live: v.live === true,
+    people: (Array.isArray(v.people) ? v.people : []).map(cleanSaved).filter(Boolean).slice(0, 30),
   };
+}
+
+export function cleanUrl(v) {
+  try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
+}
+
+// A shortlisted place as the whole group sees it: nobody's name or starting point is included.
+export function cleanShortlisted(v) {
+  const spot = cleanPlace(v);
+  const id = text(v?.id, 40); const name = text(v?.name, 120);
+  if (!spot || !id || !name) return null;
+  return {
+    id, name, lat: spot.lat, lon: spot.lon,
+    kind: text(v.kind, 120), address: text(v.address, 160), hours: text(v.hours, 200),
+    web: cleanUrl(v.web), phone: text(v.phone, 30).replace(/[^\d+]/g, ''),
+    far: Math.max(0, Number(v.far) || 0),
+    checks: (Array.isArray(v.checks) ? v.checks : []).slice(0, 12)
+      .filter((c) => c && Object.hasOwn(POINTS, c.status))
+      .map((c) => ({ label: text(c.label, 40), status: c.status, note: text(c.note, 80) })),
+  };
+}
+
+export function cleanShared(v) {
+  const places = (Array.isArray(v?.places) ? v.places : []).slice(0, 9).map(cleanShortlisted).filter(Boolean);
+  const { name, date, time } = cleanInvite({ ...v, id: 'shared-plan' });
+  return { host: text(v?.host, 128), name, date, time, places, pick: places.some((p) => p.id === v.pick) ? v.pick : null };
+}
+
+export function cleanMember(v) {
+  const name = text(v?.name, 40);
+  if (!name) return null;
+  return { id: String(v.id), name, votes: [...new Set((Array.isArray(v.votes) ? v.votes : []).filter((x) => typeof x === 'string'))].slice(0, 9) };
+}
+
+export const votersFor = (placeId, members) => members.filter((m) => m.votes.includes(placeId)).map((m) => m.name);
+
+// Swap in the latest online guests while leaving the people the host typed in alone.
+export function mergeGuests(people, guests) {
+  const mine = people.filter((p) => !p.remote);
+  return [...mine, ...guests.filter((g) => !mine.some((p) => p.id === g.id)).map((g) => ({ ...g, remote: true }))].slice(0, 30);
 }
 
 export function encode(obj) {

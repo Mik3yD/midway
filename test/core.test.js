@@ -61,3 +61,21 @@ test('a second reply from the same person replaces the first', () => {
   assert.equal(c.upsertPerson([a], { ...a, kids: 2 }).length, 1);
   assert.equal(c.upsertPerson([a], { ...a, kids: 2 })[0].kids, 2);
 });
+
+test('shared data is rebuilt safely', () => {
+  const place = { id: 'node/1', name: 'Cafe', lat: 1, lon: 2, web: 'javascript:alert(1)', phone: '+1 (2) 3', secret: 1, checks: [{ label: 'Vegan', status: 'yes', note: 'listed' }, { status: 'constructor' }] };
+  const s = c.cleanShared({ host: 'h', name: 'Lunch', places: [place, { id: 'x' }], pick: 'gone' });
+  assert.equal(s.places.length, 1); assert.equal(s.pick, null); assert.equal(s.places[0].web, ''); assert.equal(s.places[0].phone, '+123');
+  assert.equal(s.places[0].checks.length, 1); assert.ok(!('secret' in s.places[0]));
+  assert.equal(c.cleanShared({ places: [place], pick: 'node/1' }).pick, 'node/1');
+  assert.deepEqual(c.cleanMember({ id: 'u', name: 'A', votes: ['a', 'a', 3] }).votes, ['a']);
+});
+test('online guests replace their old entry and leave typed-in people alone', () => {
+  const host = person('A', 0, 0); const g = person('B', 0, 0);
+  const once = c.mergeGuests([host], [g]);
+  assert.deepEqual(once.map((p) => !!p.remote), [false, true]);
+  assert.equal(c.mergeGuests(once, [{ ...g, kids: 3 }])[1].kids, 3);
+  assert.deepEqual(c.mergeGuests(once, []), [host]);
+  const saved = c.cleanPlan({ id: 'abc-12345', live: true, people: once });
+  assert.equal(saved.live, true); assert.equal(saved.people[1].remote, true);
+});

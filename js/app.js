@@ -1,5 +1,6 @@
-import { DIETS, distanceKm, findMidpoint, groupNeeds, rankPlaces, cleanPerson, cleanPlan, cleanInvite, encode, decode, upsertPerson, formatDistance } from './core.js';
+import { DIETS, distanceKm, findMidpoint, groupNeeds, rankPlaces, cleanPerson, cleanPlan, cleanInvite, encode, decode, upsertPerson, formatDistance, cleanUrl, mergeGuests, votersFor } from './core.js';
 import { searchPlaces, findRestaurants } from './services.js';
+import * as live from './live.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const PAGE = 8;
@@ -20,8 +21,15 @@ function el(tag, props = {}, ...kids) {
   return node;
 }
 
+// Live updates redraw parts of the page, so put the keyboard back where it was.
+function keepFocus(draw) {
+  const id = document.activeElement?.id;
+  draw();
+  if (id && document.activeElement?.id !== id) document.getElementById(id)?.focus({ preventScroll: true });
+}
+
 /* ---------- storage ---------- */
-const blank = () => ({ id: newId(), name: '', date: '', time: '', mode: 'fair', people: [] });
+const blank = () => ({ id: newId(), name: '', date: '', time: '', mode: 'fair', live: false, people: [] });
 function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE));
@@ -189,7 +197,7 @@ function drawMap(fit = true) {
   }
   people.forEach((p, i) => L.marker(at[i], { icon: pin('person', p.name[0].toUpperCase(), 32), title: p.name, alt: p.name }).addTo(layer));
   if (search.state === 'full') search.ranked.slice(0, search.shown).forEach((r, i) => {
-    const m = L.marker([r.lat, r.lon], { icon: pin(r.id === search.picked ? 'place on' : 'place', String(i + 1), 28), title: r.name, alt: `${i + 1}. ${r.name}`, zIndexOffset: 500 - i }).addTo(layer);
+    const m = L.marker([r.lat, r.lon], { icon: pin(r.id === (plan().live && room?.plan ? room.plan.pick : search.picked) ? 'place on' : 'place', String(i + 1), 28), title: r.name, alt: `${i + 1}. ${r.name}`, zIndexOffset: 500 - i }).addTo(layer);
     m.on('click', () => { const row = document.getElementById(`place-${i}`); row?.scrollIntoView({ block: 'center' }); row?.focus(); });
     markers.set(r.id, m);
   });
@@ -213,14 +221,21 @@ function render({ fit = true } = {}) {
   sw.replaceChildren(...store.plans.map((x) => el('option', { value: x.id, selected: x.id === p.id }, x.name || `Untitled, ${x.people.length} coming`)));
   $('#people').replaceChildren(...p.people.map((x) => el('li', {},
     el('span', { class: 'initial', 'aria-hidden': 'true' }, x.name[0].toUpperCase()),
-    el('div', {}, el('b', {}, x.name), el('p', {}, x.place.label), el('p', {}, partyText(x))),
+    el('div', {}, el('b', {}, x.name), el('p', {}, x.place.label), el('p', {}, partyText(x)), x.remote && el('p', {}, 'Joined from the link')),
     el('div', { class: 'acts' },
-      el('button', { type: 'button', class: 'link', 'aria-label': `Edit ${x.name}`, onclick: () => openForm(x) }, 'Edit'),
+      !x.remote && el('button', { type: 'button', class: 'link', 'aria-label': `Edit ${x.name}`, onclick: () => openForm(x) }, 'Edit'),
       el('button', { type: 'button', class: 'link', 'aria-label': `Remove ${x.name}`, onclick: () => removePerson(x) }, 'Remove')))));
   const need = 2 - p.people.length;
-  $('#find-hint').textContent = need > 0 ? `Add ${need === 2 ? 'at least two people' : 'one more person'} to find the middle.` : '';
+  $('#find-hint').textContent = need > 0 ? `Add ${need === 2 ? 'at least two people' : 'one more person'} to find the middle.`
+    : { loading: 'Looking around the middle…', full: `${search.ranked?.length} places found.`, error: 'The restaurant search didn’t respond.' }[search.state] || '';
+  $('#invite-hint').textContent = p.live ? 'This plan is live. Friends who open the link show up here on their own.'
+    : live.available ? 'Friends open the link, add their own details and vote on places. Only you see where they’re coming from.'
+      : 'Friends open the invite link, fill in their own details and send you a reply link. Open it in this browser to add them.';
+  $('#stop-sharing').hidden = !p.live;
+  $('.reply').hidden = live.available;
   renderResults();
   drawMap(fit);
+  syncRoom();
 }
 
 function changed(opts) { resetSearch(); save(); render(opts); }
@@ -239,7 +254,12 @@ function openForm(person) {
 }
 function closeForm() { $('#person-slot').replaceChildren(); $('#people-actions').hidden = false; }
 
-function removePerson(x) {
+async function removePerson(x) {
+  if (x.remote && plan().live) {
+    if (!window.confirm(`Remove ${x.name}? They can rejoin with the link.`)) return;
+    try { await live.remove(plan().id, x.id); toast(`${x.name} removed.`); } catch { toast('Couldn’t remove them. Check your connection and try again.'); }
+    return;
+  }
   const target = plan(); const before = target.people;
   target.people = before.filter((p) => p.id !== x.id);
   changed();
@@ -260,6 +280,7 @@ async function find() {
     if (mine.signal.aborted) return;
     const needs = groupNeeds(p.people);
     search = { state: 'full', ...rankPlaces(places, p.people, needs, p.mode), needs, radius, shown: PAGE, picked: null };
+    if (p.live) push({ places: search.ranked.slice(0, PAGE).map(viewOf), pick: null });
   } catch {
     if (mine.signal.aborted) return;
     search = { state: 'error' };
@@ -274,39 +295,124 @@ const kindOf = (t) => {
   return food ? `${type}, ${food}` : type;
 };
 const addressOf = (t) => [[t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '), t['addr:city']].filter(Boolean).join(', ');
-function webOf(t) {
-  try { const u = new URL(t.website || t['contact:website']); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; }
-}
 const phoneOf = (t) => (t.phone || t['contact:phone'] || '').split(';')[0].replace(/[^\d+]/g, '');
-const mapsUrl = (r) => `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query: [r.name, addressOf(r.tags) || `${r.lat},${r.lon}`].join(' ') })}`;
+const mapsUrl = (v) => `https://www.google.com/maps/search/?${new URLSearchParams({ api: '1', query: `${v.name} ${v.address || `${v.lat},${v.lon}`}` })}`;
+// The facts about a place, with nothing about who is travelling. This is also what gets shared online.
+const viewOf = (r) => ({
+  id: r.id, name: r.name.slice(0, 120), lat: r.lat, lon: r.lon, kind: kindOf(r.tags).slice(0, 120), address: addressOf(r.tags).slice(0, 160),
+  hours: (r.tags.opening_hours || '').slice(0, 200), web: cleanUrl(r.tags.website || r.tags['contact:website']), phone: phoneOf(r.tags).slice(0, 30),
+  far: r.longest.km, checks: r.checks,
+});
 const STATUS = { yes: 'Listed', likely: 'Likely', ask: 'Ask' };
 
-function placeRow(r, i) {
-  const picked = r.id === search.picked;
-  const web = webOf(r.tags); const phone = phoneOf(r.tags); const address = addressOf(r.tags);
-  const same = dist(r.longest.km) === dist(r.shortest.km);
+function tripText(r) {
+  return dist(r.longest.km) === dist(r.shortest.km) ? `About ${dist(r.longest.km)} for everyone`
+    : `${dist(r.shortest.km)} for ${r.shortest.name}, up to ${dist(r.longest.km)} for ${r.longest.name}`;
+}
+
+// v is a view from viewOf. votes is { names, mine, cast } on live plans; pick and shareIt are for the host.
+function placeRow(v, i, { trip, picked, votes, pick, shareIt }) {
   return el('li', { class: `place-row${picked ? ' picked' : ''}`, id: `place-${i}`, tabindex: '-1' },
     el('span', { class: 'rank' }, String(i + 1)),
     el('div', { class: 'about' },
-      el('h3', {}, r.name),
-      el('p', {}, kindOf(r.tags)),
-      el('p', { class: 'trip' }, same ? `About ${dist(r.longest.km)} for everyone` : `${dist(r.shortest.km)} for ${r.shortest.name}, up to ${dist(r.longest.km)} for ${r.longest.name}`),
-      address && el('p', {}, address),
-      r.tags.opening_hours && el('p', {}, `Hours: ${r.tags.opening_hours}`)),
-    el('ul', { class: 'checks' }, ...r.checks.map((c) => el('li', {}, el('span', { class: `tag tag-${c.status}` }, STATUS[c.status]), el('span', {}, `${c.label}: ${c.note}`)))),
+      el('h3', {}, v.name),
+      el('p', {}, v.kind),
+      el('p', { class: 'trip' }, trip),
+      v.address && el('p', {}, v.address),
+      v.hours && el('p', {}, `Hours: ${v.hours}`)),
+    el('ul', { class: 'checks' }, ...v.checks.map((c) => el('li', {}, el('span', { class: `tag tag-${c.status}` }, STATUS[c.status]), el('span', {}, `${c.label}: ${c.note}`)))),
+    votes && el('p', { class: 'votes' }, votes.names.length ? `${votes.names.length} ${votes.names.length === 1 ? 'vote' : 'votes'}: ${votes.names.join(', ')}` : 'No votes yet'),
     el('div', { class: 'row' },
-      picked
-        ? el('button', { type: 'button', class: 'btn btn-ink', onclick: () => sharePick(r) }, 'Share with the group')
-        : el('button', { type: 'button', class: 'btn', 'aria-label': `Pick ${r.name}`, onclick: () => { search.picked = r.id; drawMap(false); renderResults(); $(`#place-${i} .btn`).focus({ preventScroll: true }); } }, 'Pick this one'),
-      el('a', { class: 'btn', href: mapsUrl(r), target: '_blank', rel: 'noopener', 'aria-label': `Open ${r.name} in Google Maps` }, 'Open in Maps'),
-      web && el('a', { class: 'btn', href: web, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${r.name} website` }, 'Website'),
-      phone && el('a', { class: 'btn', href: `tel:${phone}`, 'aria-label': `Call ${r.name}` }, 'Call')));
+      votes && el('button', { type: 'button', class: 'btn', id: `vote-${i}`, 'aria-pressed': String(votes.mine), 'aria-label': `Vote for ${v.name}`, onclick: votes.cast }, votes.mine ? 'Voted' : 'Vote'),
+      picked && shareIt && el('button', { type: 'button', class: 'btn btn-ink', id: `pick-${i}`, onclick: shareIt }, 'Share with the group'),
+      !picked && pick && el('button', { type: 'button', class: 'btn', id: `pick-${i}`, 'aria-label': `Pick ${v.name}`, onclick: pick }, 'Pick this one'),
+      el('a', { class: 'btn', href: mapsUrl(v), target: '_blank', rel: 'noopener', 'aria-label': `Open ${v.name} in Google Maps` }, 'Open in Maps'),
+      v.web && el('a', { class: 'btn', href: v.web, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${v.name} website` }, 'Website'),
+      v.phone && el('a', { class: 'btn', href: `tel:${v.phone}`, 'aria-label': `Call ${v.name}` }, 'Call')));
 }
 
-function sharePick(r) {
-  const p = plan(); const when = whenText(p);
-  const text = [`${p.name || 'We’re meeting'}: ${r.name}`, when, addressOf(r.tags)].filter(Boolean).join('\n');
-  share({ text, url: mapsUrl(r) }, 'Details copied. Paste them in your group chat.');
+function hostRow(v, i, trip) {
+  const shared = plan().live && room?.plan;
+  const picked = v.id === (shared ? shared.pick : search.picked);
+  return placeRow(v, i, {
+    trip, picked, shareIt: () => sharePick(v),
+    votes: shared && shared.places.some((x) => x.id === v.id) && ballot(plan().id, room, v.id, 'Host'),
+    pick: () => {
+      search.picked = v.id;
+      if (shared) push({ pick: v.id, places: shared.places.some((x) => x.id === v.id) ? shared.places : [...shared.places.slice(0, 8), v] });
+      keepFocus(() => { drawMap(false); renderResults(); });
+    },
+  });
+}
+
+function ballot(id, { uid, members }, placeId, fallbackName) {
+  const me = members.find((m) => m.id === uid);
+  const mine = !!me?.votes.includes(placeId);
+  return { names: votersFor(placeId, members), mine, cast: async () => {
+    const votes = mine ? me.votes.filter((x) => x !== placeId) : [...(me?.votes || []), placeId];
+    // Drop votes for places that have since left the shortlist.
+    const current = (joined || room)?.plan?.places.map((x) => x.id) || [];
+    try { await live.vote(id, me?.name || fallbackName, votes.filter((x) => current.includes(x))); } catch { toast('Your vote didn’t go through. Try again.'); }
+  } };
+}
+
+function sharePick(v) {
+  const p = plan();
+  const text = [`${p.name || 'We’re meeting'}: ${v.name}`, whenText(p), v.address].filter(Boolean).join('\n');
+  share({ text, url: mapsUrl(v) }, 'Details copied. Paste them in your group chat.');
+}
+
+/* ---------- live plan, host side ---------- */
+let room = null; // the latest online state of the current plan
+let joined = null; // the same, when this page is a guest's
+let stopWatching = null; let watching = null;
+
+function push(fields) {
+  live.update(plan().id, fields).catch(() => toast('The shared plan couldn’t be updated. Check your connection.'));
+}
+
+function syncRoom() {
+  const p = plan(); const id = p.live && live.available ? p.id : null;
+  if (id === watching) return;
+  stopWatching?.(); stopWatching = null; room = null; watching = id;
+  if (!id) return;
+  stopWatching = live.watch(id, true, (next) => {
+    if (plan().id !== id) return;
+    if (!next.plan) { watching = null; stopWatching?.(); room = null; plan().live = false; save(); render({ fit: false }); return; }
+    room = next;
+    const before = plan().people;
+    const people = mergeGuests(before, next.people);
+    if (JSON.stringify(people) === JSON.stringify(before)) { keepFocus(() => { renderResults(); drawMap(false); }); return; }
+    const added = people.filter((x) => !before.some((y) => y.id === x.id));
+    const wasLoading = search.state === 'loading';
+    plan().people = people;
+    keepFocus(() => changed());
+    if (added.length) toast(`${added.map((x) => x.name).join(', ')} joined.`);
+    if (wasLoading) find();
+  }, () => toast('Lost touch with the shared plan. Reload the page to reconnect.'));
+}
+
+async function goLive() {
+  const p = plan();
+  p.live = true; save();
+  try {
+    await live.publish(p.id, p);
+    if (search.state === 'full') await live.update(p.id, { places: search.ranked.slice(0, PAGE).map(viewOf), pick: null });
+    if (plan().id === p.id) { watching = null; render({ fit: false }); }
+  } catch {
+    p.live = false; save(); render({ fit: false });
+    toast('The shared plan couldn’t be created, so that link won’t work yet. Check your connection and copy it again.');
+  }
+}
+
+async function stopSharing() {
+  if (!window.confirm('Stop sharing? This deletes the online copy, including votes. Your own copy stays in this browser.')) return;
+  const p = plan();
+  try { await live.end(p.id); } catch { toast('Couldn’t stop sharing. Check your connection and try again.'); return; }
+  p.live = false; p.people = p.people.map(({ remote, ...x }) => x);
+  // A new id means the old link can't be revived by accident.
+  p.id = store.current = newId();
+  save(); render({ fit: false }); toast('Sharing stopped. The old link no longer works.');
 }
 
 function renderResults() {
@@ -333,8 +439,12 @@ function renderResults() {
           e.target.textContent = close ? 'Show everyone' : 'Zoom to places';
           if (matchMedia('(max-width: 60rem)').matches) $('#map').scrollIntoView();
         } }, 'Zoom to places')),
-      el('ol', { class: 'places' }, ...ranked.slice(0, shown).map(placeRow)),
-      ...(ranked.length > shown ? [el('button', { type: 'button', class: 'btn', onclick: () => { search.shown += PAGE; render({ fit: false }); $(`#place-${shown}`)?.focus(); } }, 'Show more')] : []));
+      el('ol', { class: 'places' }, ...ranked.slice(0, shown).map((x, i) => hostRow(viewOf(x), i, tripText(x)))),
+      ...(ranked.length > shown ? [el('button', { type: 'button', class: 'btn', id: 'show-more', onclick: () => { search.shown += PAGE; render({ fit: false }); $(`#place-${shown}`)?.focus(); } }, 'Show more')] : []));
+  } else if (plan().live && room?.plan?.places.length) {
+    box.replaceChildren(
+      el('div', { class: 'results-head' }, el('div', {}, title('The group’s shortlist'), el('p', {}, 'If who’s coming has changed, choose Find places for a fresh list. That clears the current pick.'))),
+      el('ol', { class: 'places' }, ...room.plan.places.map((v, i) => hostRow(v, i, `Up to ${dist(v.far)} for the farthest person`))));
   } else if (plan().people.length < 2) {
     box.replaceChildren(el('div', { class: 'empty' }, title('Your shortlist goes here'), el('p', {}, 'Add at least two people and where they’re coming from. The map draws everyone’s line to the middle as you go.'), plan().people.length === 0 && el('button', { type: 'button', class: 'btn', onclick: example }, 'Try an example')));
   } else {
@@ -384,8 +494,70 @@ function showJoin(invite) {
   edit();
 }
 
+function showLive(id) {
+  const box = $('#join');
+  $('#host').hidden = true; $('#host-actions').hidden = true; box.hidden = false;
+  let mode = 'loading'; let gone = false;
+  const message = (title, body, ...more) => { mode = 'message'; box.replaceChildren(el('h1', { tabindex: '-1' }, title), el('p', { class: 'lead' }, body), ...more); };
+  message('Opening the plan…', 'One moment.');
+  const head = (p) => [el('h1', { tabindex: '-1' }, p.name || 'Your group plan'), whenText(p) && el('p', { class: 'lead' }, whenText(p))].filter(Boolean);
+
+  const showForm = (person) => {
+    mode = 'form';
+    const form = personForm({
+      person, saveLabel: person ? 'Save changes' : 'Join the plan', onCancel: person && (() => { mode = 'view'; draw(); }),
+      onSave: async (x) => {
+        const button = $('[type=submit]', form); button.disabled = true;
+        const me = joined.members.find((m) => m.id === joined.uid);
+        try { await live.join(id, x, me?.votes || []); if (gone) return; mode = 'view'; draw(); $('h1', box)?.focus(); } catch { button.disabled = false; toast('Couldn’t save that. Check your connection and try again.'); }
+      },
+    });
+    box.classList.remove('wide-join');
+    box.replaceChildren(...head(joined.plan), el('p', {}, 'Say where you’re coming from and what you need. Only the host sees those details. Everyone with the link sees your name and votes, and the group’s combined needs.'), form);
+  };
+
+  const draw = () => {
+    const { plan: p, people, members } = joined;
+    const me = people[0];
+    if (!me) { if (mode !== 'form') showForm(); return; }
+    const pick = p.places.find((x) => x.id === p.pick);
+    const names = members.map((m) => m.name);
+    box.classList.add('wide-join');
+    box.replaceChildren(...head(p),
+      pick && el('div', { class: 'picked-note' }, el('h2', {}, `You’re meeting at ${pick.name}`), pick.address && el('p', {}, pick.address), el('a', { class: 'btn btn-ink', href: mapsUrl(pick), target: '_blank', rel: 'noopener' }, 'Open in Maps')) || '',
+      el('p', {}, `Joined so far: ${names.join(', ')}`),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'btn', id: 'change-mine', onclick: () => showForm(me) }, 'Change my details'),
+        el('button', { type: 'button', class: 'btn', id: 'leave', onclick: async () => {
+          if (!window.confirm('Leave this plan? Your details and votes will be deleted.')) return;
+          gone = true;
+          try { await live.remove(id); stop(); message('You’ve left the plan', 'Your details and votes are deleted. Open the link again to rejoin.'); } catch { gone = false; toast('Couldn’t leave. Check your connection and try again.'); }
+        } }, 'Leave plan')),
+      ...(p.places.length
+        ? [el('h2', {}, 'Vote for the places you like'), el('ol', { class: 'places' }, ...p.places.map((v, i) => placeRow(v, i, { trip: `${dist(distanceKm(me.place, v))} from you`, picked: v.id === p.pick, votes: ballot(id, joined, v.id, me.name) })))]
+        : [el('div', { class: 'empty' }, el('h2', {}, 'No places yet'), el('p', {}, 'You’re in. When the host finds places, they’ll show up here for you to vote on.'))]));
+  };
+
+  const stop = live.watch(id, false, (next) => {
+    if (gone) return;
+    if (!next.plan) { stop(); message('This plan isn’t available', 'The host may have stopped sharing it. Ask them for a new link.'); return; }
+    const first = !joined; joined = next;
+    if (mode === 'form' && !first) return; // never wipe out a half-filled form
+    if (mode !== 'form') mode = 'view';
+    keepFocus(draw);
+  }, () => { if (!joined) message('Couldn’t open the plan', 'Check your connection, then reload this page.'); else toast('Lost touch with the plan. Reload the page to reconnect.'); });
+}
+
 function route() {
   const [key, value] = [location.hash.slice(1, location.hash.indexOf('=')), location.hash.slice(location.hash.indexOf('=') + 1)];
+  if (key === 'plan') {
+    const invite = cleanInvite({ id: value });
+    const own = invite && store.plans.find((p) => p.id === invite.id);
+    if (invite && !own && live.available) { showLive(invite.id); return; }
+    history.replaceState(null, '', pageUrl());
+    if (own) { store.current = own.id; changed(); } else toast('That plan link doesn’t work. Ask for a new one.');
+    return;
+  }
   if (key !== 'join' && key !== 'reply') return;
   if (key === 'reply') { history.replaceState(null, '', pageUrl()); acceptReply(decode(value)); return; }
   const invite = cleanInvite(decode(value));
@@ -394,8 +566,12 @@ function route() {
 }
 
 /* ---------- wiring ---------- */
-for (const k of ['name', 'date', 'time']) $(`#plan-${k}`).addEventListener('change', (e) => { plan()[k] = e.target.value.trim(); save(); render({ fit: false }); });
+for (const k of ['name', 'date', 'time']) $(`#plan-${k}`).addEventListener('change', (e) => { plan()[k] = e.target.value.trim(); save();
+  if (plan().live) push({ [k]: plan()[k] });
+  render({ fit: false });
+});
 document.querySelectorAll('[name=mode]').forEach((r) => r.addEventListener('change', () => { plan().mode = r.value; const again = search.state === 'full'; changed({ fit: false }); if (again) find(); }));
+$('#stop-sharing').onclick = stopSharing;
 $('#add-person').onclick = () => openForm();
 $('#find').onclick = find;
 $('#new-plan').onclick = () => {
@@ -405,6 +581,12 @@ $('#new-plan').onclick = () => {
 $('#plan-switch').onchange = (e) => { store.current = e.target.value; closeForm(); changed(); };
 $('#invite').onclick = () => {
   const { id, name, date, time } = plan(); save();
+  if (live.available) {
+    // Copy first: browsers only allow it straight after the tap. The plan goes online in the background.
+    share({ text: `${name ? `${name}: ` : ''}say where you’re coming from and vote on places`, url: `${pageUrl()}#plan=${id}` }, 'Link copied. Paste it in your group chat.');
+    if (!plan().live) goLive();
+    return;
+  }
   share({ text: `${name ? `${name}: ` : ''}add where you’re coming from and what you need`, url: `${pageUrl()}#join=${encode({ id, name, date, time })}` }, 'Invite copied. Paste it in your group chat.');
 };
 $('#paste-form').onsubmit = (e) => {

@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function shortText(v, max) { return v is string && v.size() <= max; }
+
+    match /plans/{plan} {
+      function isHost() {
+        return signedIn() && get(/databases/$(db)/documents/plans/$(plan)).data.host == request.auth.uid;
+      }
+      function planExists() { return exists(/databases/$(db)/documents/plans/$(plan)); }
+      function validPlan(d) {
+        return d.keys().hasOnly(['host', 'name', 'date', 'time', 'places', 'pick', 'created'])
+          && d.keys().hasAll(['host', 'name', 'date', 'time', 'places', 'pick', 'created'])
+          && d.host == request.auth.uid
+          && shortText(d.name, 60) && shortText(d.date, 10) && shortText(d.time, 5)
+          && d.places is list && d.places.size() <= 9
+          && (d.pick == null || shortText(d.pick, 40))
+          && d.created is timestamp;
+      }
+
+      // Knowing the unguessable plan id is the invitation. Plans can never be listed.
+      allow get: if signedIn();
+      allow create: if signedIn() && plan.matches('^[a-z0-9-]{16,40}$') && validPlan(request.resource.data);
+      allow update: if signedIn() && resource.data.host == request.auth.uid
+        && validPlan(request.resource.data) && request.resource.data.created == resource.data.created;
+      allow delete: if signedIn() && resource.data.host == request.auth.uid;
+
+      // Starting points and needs: only the host and the person themselves.
+      match /people/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || isHost());
+        allow create, update: if signedIn() && request.auth.uid == uid && planExists() && validPerson(request.resource.data);
+        allow delete: if signedIn() && (request.auth.uid == uid || isHost());
+
+        function validPerson(d) {
+          return d.keys().hasOnly(['id', 'name', 'place', 'adults', 'kids', 'diets', 'highchair', 'stepFree'])
+            && d.id == uid && shortText(d.name, 40) && d.name.size() > 0
+            && d.place.keys().hasOnly(['label', 'lat', 'lon']) && shortText(d.place.label, 140)
+            && d.place.lat is number && d.place.lon is number
+            && d.adults is int && d.adults >= 1 && d.adults <= 50
+            && d.kids is int && d.kids >= 0 && d.kids <= 50
+            && d.diets is list && d.diets.size() <= 10
+            && d.highchair is bool && d.stepFree is bool;
+        }
+      }
+
+      // Names and votes: everyone with the link.
+      match /members/{uid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && request.auth.uid == uid && planExists()
+          && request.resource.data.keys().hasOnly(['name', 'votes'])
+          && shortText(request.resource.data.name, 40) && request.resource.data.name.size() > 0
+          && request.resource.data.votes is list && request.resource.data.votes.size() <= 9;
+        allow delete: if signedIn() && (request.auth.uid == uid || isHost());
+      }
+    }
+  }
+}
